@@ -51,13 +51,30 @@ make build
 
 # 3. install as root: creates the user, installs the binary + systemd unit
 sudo ./install.sh            # interactive: asks for agent id, optional dashboard
-                             # URL + API key, and which TCP ports to monitor
-                             # (defaults to the ports already LISTENing)
+                             # URL + API key, optional Telegram bot token + chat
+                             # id (with a test message), and which TCP ports to
+                             # monitor (defaults to the ports already LISTENing)
 
 # 4. start it and watch the log
 sudo systemctl start securityagent
 journalctl -u securityagent -f
 ```
+
+### Check that it is running
+
+```bash
+sudo systemctl status securityagent       # look for "active (running)"
+systemctl is-active securityagent         # prints: active
+systemctl is-enabled securityagent        # prints: enabled (starts on boot)
+sudo journalctl -u securityagent -f       # live log
+sudo journalctl -u securityagent -n 50 --no-pager   # last 50 lines
+sudo journalctl -u securityagent | grep '\[alert\]'  # alerts raised so far
+```
+
+A healthy start logs `starting (agent_id=…)`, `watching /var/log/auth.log`
+and `health monitor started`; with a dashboard configured it also logs
+`heartbeat ok (200)`. If it isn't running, `journalctl -u securityagent -n 30`
+usually shows why. After editing the config: `sudo systemctl restart securityagent`.
 
 **Go not installed on the server?** Install Go 1.23+ from <https://go.dev/dl/>
 (distro packages are often too old), or build elsewhere and copy the binary:

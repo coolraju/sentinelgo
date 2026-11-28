@@ -68,20 +68,62 @@ else
       API_KEY=""
     fi
     echo
+    echo "   ── Telegram alerts (optional) ─────────────────────"
+    echo "   Create a bot with @BotFather for the token; get your chat id from"
+    echo "   @userinfobot (a group id is negative). Leave blank to skip."
+    TG_TOKEN=""; TG_CHAT=""
+    printf '   Telegram bot token (input hidden, blank = skip): '
+    read -rs TG_TOKEN </dev/tty || true; echo
+    if [ -n "$TG_TOKEN" ]; then
+      if ! [[ "$TG_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+        echo "   !! that doesn't look like a bot token (expected 123456:ABC-xyz) — Telegram skipped" >&2
+        TG_TOKEN=""
+      else
+        TG_CHAT="$(ask 'Telegram chat id' '')"
+        if ! [[ "$TG_CHAT" =~ ^-?[0-9]+$ ]]; then
+          echo "   !! chat id must be a number like 123456789 or -1001234567890 — Telegram skipped" >&2
+          TG_TOKEN=""; TG_CHAT=""
+        fi
+      fi
+    fi
+    if [ -n "$TG_TOKEN" ] && command -v curl >/dev/null; then
+      if [ "$(ask 'Send a test message now? (y/n)' 'y')" = "y" ]; then
+        # token goes via stdin config, not argv, so it isn't visible in `ps`
+        if printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_TOKEN" | \
+           curl -fsS -m 10 -K - -d "chat_id=${TG_CHAT}" \
+                --data-urlencode "text=securityagent on $(hostname -s): Telegram alerts are working" \
+                -o /dev/null 2>/dev/null; then
+          echo "   test message sent — check Telegram"
+        else
+          echo "   !! test message FAILED (wrong token/chat id, or you haven't pressed Start on the bot)." >&2
+          echo "      Settings are saved anyway; fix them in ${CONF_DIR}/config.yaml" >&2
+        fi
+      fi
+    fi
+
+    echo
     echo "   ── port monitoring ────────────────────────────────"
     SUGGEST="$(detect_listening_ports)"; SUGGEST="${SUGGEST:-22}"
     echo "   currently listening: ${SUGGEST}"
     PORTS="$(ask 'TCP ports to keep monitored (space-separated, blank = none)' "$SUGGEST")"
 
-    tmp="$(mktemp)"
-    awk -v id="$AGENT_ID" -v url="$BASE_URL" -v key="$API_KEY" -v ports="$PORTS" '
-      /^  id:/      && !gid  { print "  id: \"" id "\""; gid=1; next }
-      /^  base_url:/ && !gurl { print "  base_url: \"" url "\""; gurl=1; next }
-      /^  api_key:/  && !gkey { print "  api_key: \"" key "\""; gkey=1; next }
+    tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+    # values passed via the environment so backslashes/quotes aren't interpreted
+    SA_ID="$AGENT_ID" SA_URL="$BASE_URL" SA_KEY="$API_KEY" SA_PORTS="$PORTS" \
+    SA_TG_TOKEN="$TG_TOKEN" SA_TG_CHAT="$TG_CHAT" awk '
+      function q(v) { gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); return "\"" v "\"" }
+      /^[^ #]/ { in_tg=0 }
+      /^  telegram:/ { in_tg=1 }
+      in_tg && /^    enabled:/   && ENVIRON["SA_TG_TOKEN"] != "" { print "    enabled: true"; next }
+      in_tg && /^    bot_token:/ && ENVIRON["SA_TG_TOKEN"] != "" { print "    bot_token: " q(ENVIRON["SA_TG_TOKEN"]); next }
+      in_tg && /^    chat_id:/   && ENVIRON["SA_TG_TOKEN"] != "" { print "    chat_id: " q(ENVIRON["SA_TG_CHAT"]); next }
+      /^  id:/      && !gid  { print "  id: " q(ENVIRON["SA_ID"]); gid=1; next }
+      /^  base_url:/ && !gurl { print "  base_url: " q(ENVIRON["SA_URL"]); gurl=1; next }
+      /^  api_key:/  && !gkey { print "  api_key: " q(ENVIRON["SA_KEY"]); gkey=1; next }
       /^  monitor:/  && !gp {
         gp=1
         print "  monitor:"
-        n=split(ports, a, /[ ,]+/)
+        n=split(ENVIRON["SA_PORTS"], a, /[ ,]+/)
         for (i=1;i<=n;i++) if (a[i] ~ /^[0-9]+$/) print "    - " a[i]
         skiplist=1; next
       }
