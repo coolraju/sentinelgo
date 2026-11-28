@@ -10,7 +10,8 @@ internal/model         frozen JSON payload shapes
 internal/logwatch      inotify tail of auth.log + SSH brute-force detection
 internal/health        /proc + gopsutil sampling, TCP port probes, heartbeat
 internal/reporter      outbound webhooks: heartbeat + async alert queue, backoff, disk buffer
-legacy-shell/          the previous pure-shell implementation (superseded)
+internal/accesslog     tail nginx/apache access logs, per-IP request-flood detection
+internal/telegram      direct Telegram alerts (independent of any dashboard)
 ```
 
 **Push-only.** The agent opens no listening socket, polls nothing, and is
@@ -38,16 +39,43 @@ make dist           # + SHA256SUMS
 Requires Go 1.23+. Nothing else. `CGO_ENABLED=0`, so the binaries are fully
 static and portable across distros.
 
-## Install (on the target Linux host, as root)
+## Install (on the target Linux host)
 
 ```bash
-scp -r agent/ root@host:/tmp/securityagent && ssh root@host
-cd /tmp/securityagent
-./install.sh                 # interactive: prompts for agent id, API key,
-                             # base URL, and which TCP ports to keep monitored
+# 1. get the code
+git clone https://github.com/coolraju/sentinelgo.git
+cd sentinelgo
+
+# 2. build the binary for this server (needs Go 1.23+, see note below)
+make build
+
+# 3. install as root: creates the user, installs the binary + systemd unit
+sudo ./install.sh            # interactive: asks for agent id, optional dashboard
+                             # URL + API key, and which TCP ports to monitor
                              # (defaults to the ports already LISTENing)
-systemctl start securityagent
+
+# 4. start it and watch the log
+sudo systemctl start securityagent
 journalctl -u securityagent -f
+```
+
+**Go not installed on the server?** Install Go 1.23+ from <https://go.dev/dl/>
+(distro packages are often too old), or build elsewhere and copy the binary:
+
+```bash
+make all                                   # on your laptop: dist/securityagent-linux-{amd64,arm64}
+scp dist/securityagent-linux-amd64 root@server:/root/sentinelgo/securityagent
+```
+
+`install.sh` picks up `./securityagent` or `./dist/securityagent-linux-<arch>`.
+
+**Update later**
+
+```bash
+cd sentinelgo && git pull && make build
+sudo systemctl stop securityagent
+sudo install -m0755 securityagent /usr/local/bin/securityagent
+sudo systemctl start securityagent       # config.yaml is left untouched
 ```
 
 `install.sh`:
@@ -58,10 +86,19 @@ journalctl -u securityagent -f
 
 `./install.sh --non-interactive` copies `config.example.yaml` unchanged.
 
+### Dashboard is optional
+
+Leave the dashboard URL blank (or `saas.base_url` / `saas.api_key` empty) to
+run **standalone**: the agent still detects everything, writes each alert to
+the journal (`journalctl -u securityagent | grep '\[alert\]'`) and sends
+Telegram alerts if `notify.telegram` is enabled. Set both `saas` values or
+neither.
+
 ## Config
 
-One file: `/etc/securityagent/config.yaml` — agent id, API key, base URL,
-every detection threshold, heartbeat interval, and the monitored port list.
+One file: `/etc/securityagent/config.yaml` — agent id, optional dashboard
+API key + URL, every detection threshold, the `access_log` flood limits,
+Telegram settings, heartbeat interval, and the monitored port list.
 See `config.example.yaml`. No rebuild to retune.
 
 ## What it detects
@@ -70,7 +107,9 @@ See `config.example.yaml`. No rebuild to retune.
 |-------------------------------|----------|---------|
 | `ssh_bruteforce`              | high     | ≥ N failed attempts from one IP within the window: failed passwords, plus invalid-user / failed-publickey / dropped-during-auth connections (so it also works with `PasswordAuthentication no`); one count per connection, no double counting |
 | `ssh_bruteforce_then_success` | critical | that IP then authenticates within the success window |
+| `http_flood`                  | high     | one IP sends > N requests within the window, read from nginx/Apache access logs (query strings are never sent) |
 | `health_disk` / `health_memory` | high   | usage over threshold |
+| `health_network`              | high     | inbound or outbound traffic over `net_mbps` (loopback excluded) |
 | `health_cpu`                  | high     | over threshold, sustained N seconds |
 | `port_down` / `port_up`       | config / medium | a monitored TCP port stopped / resumed LISTENing |
 
@@ -81,9 +120,11 @@ including per-mount disk, network bandwidth delta, and per-port status.
 
 - **Bounded memory** — per-IP sliding windows are pruned on every write and
   a sweep drops stale IPs each minute; safe under sustained attack.
-- **Never drops an alert** — alerts queue on a background goroutine, retry
-  with exponential backoff, then buffer to `saas.spool_dir` on disk and
-  replay on next start.
+- **Doesn't lose alerts to a dashboard outage** — alerts queue on a background
+  goroutine, retry with exponential backoff, then buffer to `saas.spool_dir`
+  (capped at 1000) and are re-sent every minute. Only payloads the dashboard
+  rejects as invalid (400/404/422) are dropped. In standalone mode there is
+  nothing to buffer; alerts go to the journal and Telegram.
 - **Detection never blocks on the network** — the heartbeat POST and the
   alert sender run on their own goroutines.
 - **Can't stress the host** — `CPUQuota=10%`, `MemoryMax=100M` in the unit.

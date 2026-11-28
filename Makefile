@@ -2,7 +2,11 @@ VERSION ?= 1.0.0
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PKG     := ./cmd/securityagent
 
-.PHONY: deb linux linux-arm64 all clean test vet dist
+.PHONY: build deb linux linux-arm64 all clean test vet dist
+
+## build for THIS machine (what you want after `git clone` on the server)
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o securityagent $(PKG)
 
 ## static Linux amd64 binary (the shipping artifact)
 linux:

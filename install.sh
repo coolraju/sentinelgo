@@ -28,7 +28,7 @@ BIN_SRC=""
 for c in "${SRC}/dist/securityagent-linux-${goarch}" "${SRC}/securityagent" "${SRC}/dist/securityagent"; do
   [ -x "$c" ] && { BIN_SRC="$c"; break; }
 done
-[ -n "$BIN_SRC" ] || { echo "no binary found — run 'make all' first" >&2; exit 1; }
+[ -n "$BIN_SRC" ] || { echo "no binary found — run 'make build' first (needs Go 1.23+)" >&2; exit 1; }
 
 ask() { local p="$1" d="$2" a; read -rp "   ${p} [${d}]: " a </dev/tty || true; printf '%s' "${a:-$d}"; }
 detect_listening_ports() {
