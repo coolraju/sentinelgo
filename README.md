@@ -1,0 +1,89 @@
+# securityagent — Linux agent (Go)
+
+A single static binary. Event-driven, runs as a non-root systemd service,
+OS-capped at 10% CPU / 100 MB RAM. No runtime dependencies.
+
+```
+cmd/securityagent      entrypoint + goroutine supervision
+internal/config        the one YAML file
+internal/model         frozen JSON payload shapes
+internal/logwatch      inotify tail of auth.log + SSH brute-force detection
+internal/health        /proc + gopsutil sampling, TCP port probes, heartbeat
+internal/reporter      outbound webhooks: heartbeat + async alert queue, backoff, disk buffer
+legacy-shell/          the previous pure-shell implementation (superseded)
+```
+
+**Push-only.** The agent opens no listening socket, polls nothing, and is
+never called back by the dashboard. It sends two outbound webhooks and
+nothing else: `POST /api/v1/heartbeat` (health snapshot) and
+`POST /api/v1/events` (alerts). It learns it is unauthorised or over-plan
+purely from the HTTP status those POSTs return (`401` / `402`).
+
+## Why a binary
+
+The detection thresholds and rules are product IP. A compiled binary keeps
+them out of casual view (unlike shell, which is readable on disk), needs no
+`bash`/`curl`/`inotify-tools`/`ss` on the host, and cross-compiles to any
+Linux arch. It is *not* secrecy — a determined analyst with a decompiler can
+still reconstruct logic — but it is the industry-normal posture for a
+monitoring agent.
+
+## Build
+
+```bash
+make all            # dist/securityagent-linux-amd64 + -arm64 (static, stripped)
+make dist           # + SHA256SUMS
+```
+
+Requires Go 1.23+. Nothing else. `CGO_ENABLED=0`, so the binaries are fully
+static and portable across distros.
+
+## Install (on the target Linux host, as root)
+
+```bash
+scp -r agent/ root@host:/tmp/securityagent && ssh root@host
+cd /tmp/securityagent
+./install.sh                 # interactive: prompts for agent id, API key,
+                             # base URL, and which TCP ports to keep monitored
+                             # (defaults to the ports already LISTENing)
+systemctl start securityagent
+journalctl -u securityagent -f
+```
+
+`install.sh`:
+- creates the `securityagent` system user (group `adm` for auth.log)
+- installs the binary to `/usr/local/bin/securityagent`
+- writes `/etc/securityagent/config.yaml` (0640, the only editable file)
+- installs + enables the hardened systemd unit
+
+`./install.sh --non-interactive` copies `config.example.yaml` unchanged.
+
+## Config
+
+One file: `/etc/securityagent/config.yaml` — agent id, API key, base URL,
+every detection threshold, heartbeat interval, and the monitored port list.
+See `config.example.yaml`. No rebuild to retune.
+
+## What it detects
+
+| rule                          | severity | trigger |
+|-------------------------------|----------|---------|
+| `ssh_bruteforce`              | high     | ≥ N failed attempts from one IP within the window: failed passwords, plus invalid-user / failed-publickey / dropped-during-auth connections (so it also works with `PasswordAuthentication no`); one count per connection, no double counting |
+| `ssh_bruteforce_then_success` | critical | that IP then authenticates within the success window |
+| `health_disk` / `health_memory` | high   | usage over threshold |
+| `health_cpu`                  | high     | over threshold, sustained N seconds |
+| `port_down` / `port_up`       | config / medium | a monitored TCP port stopped / resumed LISTENing |
+
+Heartbeat (every `heartbeat.interval`s) carries the full resource snapshot
+including per-mount disk, network bandwidth delta, and per-port status.
+
+## Guarantees
+
+- **Bounded memory** — per-IP sliding windows are pruned on every write and
+  a sweep drops stale IPs each minute; safe under sustained attack.
+- **Never drops an alert** — alerts queue on a background goroutine, retry
+  with exponential backoff, then buffer to `saas.spool_dir` on disk and
+  replay on next start.
+- **Detection never blocks on the network** — the heartbeat POST and the
+  alert sender run on their own goroutines.
+- **Can't stress the host** — `CPUQuota=10%`, `MemoryMax=100M` in the unit.

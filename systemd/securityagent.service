@@ -1,0 +1,49 @@
+[Unit]
+Description=securityagent — SSH brute-force + host health monitor
+Documentation=https://dashboard.example.com/docs/agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/securityagent --config /etc/securityagent/config.yaml
+Environment=SA_STATE_DIR=/var/lib/securityagent
+
+# --- resilience ---
+Restart=on-failure
+RestartSec=5
+
+# --- run unprivileged; only enough access to read the auth log ---
+User=securityagent
+Group=securityagent
+SupplementaryGroups=adm
+StateDirectory=securityagent
+StateDirectoryMode=0750
+
+# --- OS-enforced resource caps: the agent can never stress the host ---
+CPUQuota=10%
+MemoryMax=100M
+MemoryHigh=80M
+TasksMax=32
+
+# --- hardening ---
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/securityagent
+ReadOnlyPaths=/var/log
+
+[Install]
+WantedBy=multi-user.target

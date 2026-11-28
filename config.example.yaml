@@ -1,0 +1,90 @@
+# securityagent configuration
+# Single source of truth for tuning behaviour — no code changes required.
+
+agent:
+  # Stable unique identifier for this host. Must match an agent registered
+  # in the SaaS dashboard.
+  id: "srv-01"
+  version: "1.0.0"
+
+# OPTIONAL. Leave base_url and api_key empty ("") to run standalone with no
+# dashboard: the agent still detects everything, writes alerts to the journal
+# (journalctl -u securityagent | grep '\[alert\]') and sends Telegram if enabled
+# under notify.telegram below. Set both, or neither.
+saas:
+  base_url: "https://dashboard.example.com"
+  api_key: "REPLACE_WITH_PER_AGENT_API_KEY"
+  # HTTP timeout for a single request attempt (seconds)
+  request_timeout: 10
+  # Exponential backoff for the async alert sender
+  retry:
+    max_attempts: 5
+    base_delay: 2        # seconds; delay = base_delay * 2**(attempt-1), capped
+    max_delay: 60
+  # Alerts that exhaust all retries are written here and re-sent on next start.
+  spool_dir: "/var/lib/securityagent/spool"
+
+heartbeat:
+  interval: 300          # seconds between heartbeats (5 min)
+
+logs:
+  auth_log: "/var/log/auth.log"
+
+ssh_bruteforce:
+  enabled: true
+  max_attempts: 5        # failed logins from one IP ...
+  window_seconds: 60     # ... within this rolling window => brute-force alert
+  cooldown_seconds: 300  # per-IP: suppress repeat brute-force alerts this long
+  # If an IP that just tripped brute-force detection then authenticates
+  # successfully within this many seconds => CRITICAL "brute-force then success".
+  success_window_seconds: 120
+
+health:
+  # Checked every check_interval seconds (independent of the heartbeat), so
+  # alerts are prompt even though heartbeats are only every 5 minutes.
+  check_interval: 30
+  disk_pct: 90          # alert if any monitored mount exceeds this
+  mem_pct: 90           # alert if memory usage exceeds this
+  cpu_pct: 85           # alert if CPU stays above this ...
+  cpu_sustain_seconds: 120   # ... continuously for at least this long
+  net_mbps: 100         # alert if inbound OR outbound traffic exceeds this many Mbit/s (0 = off)
+  mounts:
+    - "/"
+  # per-rule cooldown so a stuck condition doesn't spam the feed
+  cooldown_seconds: 600
+
+ports:
+  # TCP ports that must always be LISTENing on this host. Checked every
+  # health.check_interval seconds. A monitored port that is down => "port_down" alert
+  # (and a "port_up" recovery when it returns). Set by install.sh.
+  enabled: true
+  # Add any TCP port you want kept open (1-65535), e.g. 80, 443, 3306, 8080.
+  monitor:
+    - 22
+  host: "127.0.0.1"     # interface to probe (127.0.0.1 = local service check)
+  severity: "high"       # critical | high | medium
+  cooldown_seconds: 600  # per-port: suppress repeat down alerts this long
+
+# Web access-log flood detection (nginx / apache, common or combined format).
+# Alerts "http_flood" when ONE client IP sends more than max_requests requests
+# inside window_seconds. Logs that don't exist are skipped and picked up later.
+access_log:
+  enabled: true
+  paths:
+    - /var/log/nginx/access.log
+    - /var/log/apache2/access.log
+  max_requests: 300      # requests from one IP ...
+  window_seconds: 60     # ... within this many seconds => alert
+  cooldown_seconds: 300  # per-IP: suppress repeat alerts this long
+  severity: "high"       # critical | high | medium
+  whitelist:             # IPs / CIDRs never alerted on (monitoring, office, CDN)
+    - "127.0.0.1"
+    - "::1"
+
+# Direct Telegram alerts from the agent (in addition to the SaaS dashboard).
+# Token/chat can also come from SA_TELEGRAM_BOT_TOKEN / SA_TELEGRAM_CHAT_ID.
+notify:
+  telegram:
+    enabled: false
+    bot_token: ""        # from @BotFather
+    chat_id: ""          # your user id, or a negative group id
