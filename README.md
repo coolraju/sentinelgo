@@ -138,10 +138,51 @@ neither.
 
 ## Config
 
-One file: `/etc/securityagent/config.yaml` — agent id, optional dashboard
-API key + URL, every detection threshold, the `access_log` flood limits,
-Telegram settings, heartbeat interval, and the monitored port list.
-See `config.example.yaml`. No rebuild to retune.
+Everything is tuned in one file, **`/etc/securityagent/config.yaml`**. No
+rebuild needed: edit it, then restart.
+
+```bash
+sudo nano /etc/securityagent/config.yaml
+sudo systemctl restart securityagent
+journalctl -u securityagent -n 20 --no-pager    # confirm it started cleanly
+```
+
+The file is created by `install.sh` from `config.example.yaml` (which lists
+every option with comments). Common changes:
+
+| To change | Edit this |
+|-----------|-----------|
+| **Ports to monitor** (alert when one stops listening) | `ports.monitor` — a list, e.g. `- 22`, `- 80`, `- 443`, `- 3306`. Any TCP port 1-65535. Set `ports.enabled: false` to turn it off |
+| Port alert severity / repeat delay | `ports.severity` (`critical`, `high`, `medium`), `ports.cooldown_seconds` |
+| **SSH brute-force sensitivity** | `ssh_bruteforce.max_attempts` (failures) within `window_seconds`; `cooldown_seconds` between repeat alerts |
+| **Web flood sensitivity** | `access_log.max_requests` within `window_seconds`; `access_log.paths` to point at your web server's log; `access_log.whitelist` for IPs never alerted on |
+| CPU / memory / disk limits | `health.cpu_pct` (sustained `cpu_sustain_seconds`), `health.mem_pct`, `health.disk_pct`; `health.mounts` for which disks to check |
+| Bandwidth limit | `health.net_mbps` (`0` = off) |
+| **Telegram alerts** | `notify.telegram.enabled`, `bot_token`, `chat_id` (the token can also come from the `SA_TELEGRAM_BOT_TOKEN` and `SA_TELEGRAM_CHAT_ID` environment variables) |
+| Dashboard (optional) | `saas.base_url` and `saas.api_key` — set both or leave both empty |
+| How often health is checked / reported | `health.check_interval`, `heartbeat.interval` (seconds) |
+| Which auth log to read | `logs.auth_log` (default `/var/log/auth.log`) |
+| This server's name | `agent.id` |
+
+Example — also watch HTTPS and MySQL, and make SSH alerts stricter:
+
+```yaml
+ports:
+  enabled: true
+  monitor:
+    - 22
+    - 80
+    - 443
+    - 3306
+
+ssh_bruteforce:
+  max_attempts: 3
+  window_seconds: 60
+```
+
+A mistake in the file (bad YAML, a port outside 1-65535, only one of the two
+dashboard settings) makes the agent refuse to start and print the reason in
+`journalctl -u securityagent`.
 
 ## What it detects
 
