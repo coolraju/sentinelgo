@@ -39,6 +39,31 @@ make dist           # + SHA256SUMS
 Requires Go 1.23+. Nothing else. `CGO_ENABLED=0`, so the binaries are fully
 static and portable across distros.
 
+## Supported systems
+
+Tuned for **Debian and Ubuntu** (amd64 or arm64, systemd). It is not
+Ubuntu-only, but SSH detection depends on where the distro writes its SSH log.
+
+| Part | Debian / Ubuntu | RHEL, CentOS, Alma, Rocky, Fedora, Amazon Linux | Other Linux |
+|------|-----------------|-----------------------------------------------|-------------|
+| CPU, memory, disk, bandwidth, port checks | works | works | works |
+| Telegram alerts, optional dashboard | works | works | works |
+| SSH attack detection | works (`/var/log/auth.log`) | **not out of the box** — SSH logs go to `/var/log/secure`, which only root can read | needs a text SSH log (see below) |
+| Web flood detection | works (nginx and Apache default paths) | nginx works; for Apache add `/var/log/httpd/access_log` to `access_log.paths` | set `access_log.paths` |
+
+Notes:
+
+- The agent reads a **text log file**, not journald. A minimal Debian 12 or
+  Arch install may have no `/var/log/auth.log`; install `rsyslog` to create it.
+- On RHEL-family systems, point `logs.auth_log` at `/var/log/secure` **and**
+  give the `securityagent` user read access to it.
+- Needs **systemd**; the installer and service unit do not support OpenRC
+  (e.g. Alpine).
+- Both the classic `sshd[pid]:` and the newer `sshd-session[pid]:` (OpenSSH 9.8+)
+  log formats are recognised.
+- Tested with sample log lines and a local test receiver, not yet on every
+  distro. Check with `sudo tail /var/log/auth.log` that SSH lines are present.
+
 ## Install (on the target Linux host)
 
 ```bash
